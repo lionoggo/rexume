@@ -140,6 +140,23 @@ enum Command {
         #[command(flatten)]
         state: StateDir,
     },
+    /// Show and change Rexume's settings
+    ///
+    /// Rexume reopens the agent conversations (Claude Code, Codex, Pi, omp) of the panes Rex
+    /// restores. A pane that ran another program, such as `nvim .` or `htop`, comes back as a shell
+    /// with the program's command line typed into it but not run, such as `cd ~/project && nvim .`
+    /// at the prompt. Press Return to run it, or Ctrl-U to clear it. `rexume config commands` turns this on or off
+    /// and chooses which programs never come back, for example ones whose arguments hold a secret.
+    ///
+    /// Run `rexume config` in a terminal to change the settings by answering prompts, or use the
+    /// subcommands in scripts.
+    #[command(after_help = config::EXAMPLES)]
+    Config {
+        #[command(subcommand)]
+        command: Option<config::Command>,
+        #[command(flatten)]
+        state: StateDir,
+    },
     /// Print the guide that Rexume's skill gives agents, or the record of the Rex guide it was
     /// reviewed against
     ///
@@ -271,6 +288,8 @@ fn run(command: Command) -> Result<Option<(Value, u8)>> {
             command: SkillCommand::Status,
         } => skill::status().map(|value| Some((value, 0))),
         Command::Task { command, state } => task::run(command, &state.resolve()?).map(Some),
+        Command::Config { command, state } => config::run(command, &state.resolve()?)
+            .map(|(value, status)| (!value.is_null()).then_some((value, status))),
         Command::Relay { socket, token } => rex::relay::run(&socket, &token).map(|()| None),
         Command::Report { .. }
         | Command::Gate { .. }
@@ -342,6 +361,7 @@ const PATH_ESCAPES: percent_encoding::AsciiSet = percent_encoding::CONTROLS
     .add(b'?')
     .add(b'#');
 
+mod config;
 mod task;
 #[cfg(test)]
 mod tests;

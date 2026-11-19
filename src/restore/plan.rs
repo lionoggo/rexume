@@ -74,7 +74,8 @@ pub fn plan(
     let candidate = candidate(store.conn(), store.dir(), instance, block)?;
     let tx = store.write()?;
     let planned: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM restore WHERE instance_id = ?1 AND block_lineage = ?2)",
+        "SELECT EXISTS (SELECT 1 FROM restore WHERE instance_id = ?1 AND block_lineage = ?2)
+           OR EXISTS (SELECT 1 FROM command_restore WHERE instance_id = ?1 AND block_lineage = ?2)",
         params![instance, block],
         |row| row.get(0),
     )?;
@@ -123,8 +124,13 @@ pub fn plan(
         }
     }
     // When another pane reopens the conversation, this pane's open rounds go on from its record.
+    let mut restored_command = None;
     if candidate.conversation.is_none() {
         task::end_left_to_server(&tx, instance, block)?;
+        if candidate.command_restorable {
+            restored_command =
+                super::commands::plan(&tx, instance, block, session_label, planned_at)?;
+        }
     }
     let start = if id.is_some() {
         candidate.start
@@ -132,6 +138,10 @@ pub fn plan(
         Start::Shell
     };
     tx.commit()?;
+    if let Some(name) = restored_command {
+        log::info!("pane {block}: command: {name} comes back as a typed line");
+        return Ok(None);
+    }
     log::info!("pane {block}: {start}: {reason}");
     Ok(id)
 }

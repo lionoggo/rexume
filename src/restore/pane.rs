@@ -7,8 +7,13 @@ use crate::rex::{CallError, Rex, items, str_at};
 pub enum Pane {
     /// `typed_after`: text other than a right-hand prompt follows the cursor on its row, which a
     /// close would lose; the gate's line clears it except in a vi keymap.
+    ///
+    /// `shell` is the login shell's name as Rex shows it (`-zsh`), and `cwd` its working
+    /// directory when Rex could read it.
     Shell {
         typed_after: bool,
+        shell: String,
+        cwd: Option<String>,
     },
     Busy(String),
     Gone,
@@ -31,8 +36,14 @@ pub fn read(rex: &mut Rex, session: &str, block: &str) -> Result<Pane, CallError
     let Some(input) = call("input_mode", json!({}))? else {
         return Ok(Pane::Gone);
     };
+    let (shell, cwd) = login_shell(&process);
+    let idle = |typed_after| Pane::Shell {
+        typed_after,
+        shell: shell.clone(),
+        cwd: cwd.clone(),
+    };
     if input.get("canonical").and_then(Value::as_bool) == Some(true) {
-        return Ok(Pane::Shell { typed_after: false });
+        return Ok(idle(false));
     }
     let (Some(text), Some(vt)) = (
         call("format", json!({}))?,
@@ -47,7 +58,7 @@ pub fn read(rex: &mut Rex, session: &str, block: &str) -> Result<Pane, CallError
             Some(None) => Pane::Busy(
                 "text is typed in the pane, or its prompt does not end in a space".into(),
             ),
-            Some(Some((_, after))) if after.trim().is_empty() => Pane::Shell { typed_after: false },
+            Some(Some((_, after))) if after.trim().is_empty() => idle(false),
             Some(Some((row, after))) => {
                 let Some(size) = call("size", json!({}))? else {
                     return Ok(Pane::Gone);
@@ -56,9 +67,7 @@ pub fn read(rex: &mut Rex, session: &str, block: &str) -> Result<Pane, CallError
                     .get("columns")
                     .and_then(Value::as_u64)
                     .and_then(|c| usize::try_from(c).ok());
-                Pane::Shell {
-                    typed_after: typed_after(row, after, columns),
-                }
+                idle(typed_after(row, after, columns))
             }
         },
     )
@@ -80,6 +89,17 @@ fn foreground(process: &Value) -> Option<String> {
         return Some(format!("{name} runs in the pane"));
     }
     None
+}
+
+fn login_shell(process: &Value) -> (String, Option<String>) {
+    let foreground = process.get("foreground").unwrap_or(&Value::Null);
+    let name = str_at(foreground, "/argv0")
+        .or(str_at(foreground, "/name"))
+        .unwrap_or_default();
+    (
+        name.to_owned(),
+        str_at(foreground, "/cwd").map(str::to_owned),
+    )
 }
 
 /// In zsh, Ctrl-E and Ctrl-U clear only the current buffer line, so lines below would run with

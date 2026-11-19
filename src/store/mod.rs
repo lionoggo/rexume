@@ -17,7 +17,7 @@ use rusqlite::{
 use crate::runtime::Runtime;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 const APPLICATION_ID: i64 = 0x7265_7875;
 pub(crate) const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -234,6 +234,10 @@ pub fn forget_block(tx: &Transaction, lineage: &str) -> Result<()> {
         "DELETE FROM occupant WHERE block_lineage = ?1",
         params![lineage],
     )?;
+    tx.execute(
+        "DELETE FROM command WHERE block_lineage = ?1",
+        params![lineage],
+    )?;
     Ok(())
 }
 
@@ -288,6 +292,11 @@ pub fn sweep(tx: &Transaction, instance: &str) -> Result<()> {
         "DELETE FROM occupant WHERE (instance_id IS NULL OR instance_id != ?1)
            AND NOT EXISTS (SELECT 1 FROM block WHERE block.lineage = occupant.block_lineage)",
         params![instance],
+    )?;
+    tx.execute(
+        "DELETE FROM command
+           WHERE NOT EXISTS (SELECT 1 FROM block WHERE block.lineage = command.block_lineage)",
+        [],
     )?;
     Ok(())
 }

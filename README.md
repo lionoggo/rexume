@@ -10,6 +10,10 @@ Rex restores your tabs and panes. Rexume [reopens the conversations they ran](do
 
 Finished, cancelled, or waiting conversations reopen without a new turn. Panes you closed stay closed. The same conversation never reopens in two panes.
 
+## Other programs come back as a line
+
+A pane whose program was not one of those conversations, such as `nvim`, `htop`, or `ssh host`, comes back with a shell. Rexume [types the program's command line into that shell](docs/usage.md#other-programs) without pressing Return, so you read it and press Return to run it, or clear it. Rexume never runs it. `rexume config` chooses the programs it ignores.
+
 ## Keep your settings
 
 Conversations reopen with their model and effort. Claude Code also keeps its provider choice and supported launch flags. [Permission modes follow each runtime's rules](docs/usage.md#conversation-settings).
@@ -35,7 +39,7 @@ You can [check the daemon without stopping Rex](docs/setup.md#check-the-installa
 
 ## Known limits
 
-Rex does not restore scrollback. Rexume does not restart other programs. Restoring a conversation [requires typing a line into its shell](docs/usage.md#shell-input), which can race with your typing.
+Rex does not restore scrollback. Rexume does not run other programs for you; it only types their command line. Restoring a conversation [requires typing a line into its shell](docs/usage.md#shell-input), which can race with your typing.
 
 Claude Code's plugin [treats Rexume-tagged messages as your prompts](docs/usage.md#claude-code-messages). Another session can forge those tags. Runtime restrictions can also hold or drop messages.
 

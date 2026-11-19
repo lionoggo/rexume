@@ -202,6 +202,70 @@ CREATE UNIQUE INDEX IF NOT EXISTS restore_pane ON restore (instance_id, block_li
 -- sweep, which filters with NOT EXISTS first.
 CREATE UNIQUE INDEX IF NOT EXISTS restore_executor ON restore (instance_id, runtime, native_id);
 
+-- The program a pane has in the foreground now, when it is neither a shell nor an agent's
+-- conversation, as the daemon read it from the process: the pane's current binding, not its
+-- history, so a restore can type the line that started it. `pid` is the process and
+-- `instance_id` the server instance it ran on, which a PID names only; the row describes the pane's
+-- foreground only while `pid` is the `block` row's `fg_pid`. `name` is the file name of
+-- `argv[0]`, which `command_ignore` matches. `argv` is a JSON array of the process's arguments,
+-- which can hold secrets: it is read only for a program not ignored, and no output of rexume
+-- prints it. `cwd` is the working directory Rex last reported for the process, NULL when it could
+-- not be read. The row goes when the foreground becomes a shell or nothing, with the pane
+-- (store::forget_block), and with a sweep that finds its pane forgotten.
+CREATE TABLE IF NOT EXISTS command (
+  block_lineage TEXT    PRIMARY KEY,
+  instance_id   TEXT    NOT NULL,
+  pid           INTEGER NOT NULL,
+  name          TEXT    NOT NULL,
+  argv          TEXT    NOT NULL CHECK (json_valid(argv) AND json_type(argv) = 'array'),
+  cwd           TEXT
+) STRICT, WITHOUT ROWID;
+
+-- A program's command line typed, without Return, into a pane the server restored itself: one row
+-- per pane and server instance, planned from the pane's `command` row on the earlier instance, for
+-- a pane that restore does not reopen a conversation in. Rex starts a login shell in every pane it
+-- restores; the daemon types the line into that shell once and never runs it. `name`, `argv`, and
+-- `cwd` are the `command` row's, copied at the plan because that row goes as the pane's
+-- foreground changes. `session_label` is the pane's session label at the plan, which `status`
+-- shows. `created_at` is when the row was planned.
+-- `state`: 'planned' until the line is typed, `note` saying why it still waits; 'typed' once the
+-- daemon is about to type it, committed with `typed_at` before the write, so it is never typed
+-- again, and final, since nothing in the shell confirms a line and a write whose outcome is
+-- uncertain is not repeated; 'skipped' when nothing was typed because the pane was in use, closed,
+-- or showed a shell or a line the daemon does not type; 'failed' when the server refused the
+-- write. `note` says which. A row that ends 'skipped' or 'failed' leaves the pane with the shell
+-- Rex started.
+CREATE TABLE IF NOT EXISTS command_restore (
+  id            TEXT    PRIMARY KEY,
+  instance_id   TEXT    NOT NULL,
+  block_lineage TEXT    NOT NULL,
+  session_label TEXT,
+  name          TEXT    NOT NULL,
+  argv          TEXT    NOT NULL CHECK (json_valid(argv) AND json_type(argv) = 'array'),
+  cwd           TEXT,
+  state         TEXT    NOT NULL CHECK (state IN ('planned', 'typed', 'skipped', 'failed')),
+  note          TEXT,
+  created_at    INTEGER NOT NULL,
+  typed_at      INTEGER,
+  CHECK ((typed_at IS NOT NULL) = (state = 'typed'))
+) STRICT;
+-- One plan per pane and instance.
+CREATE UNIQUE INDEX IF NOT EXISTS command_restore_pane
+  ON command_restore (instance_id, block_lineage);
+
+-- The file names of programs whose command line is never recorded or typed (`rexume config
+-- commands ignore`), matched against `command.name`.
+CREATE TABLE IF NOT EXISTS command_ignore (
+  name TEXT PRIMARY KEY
+) STRICT, WITHOUT ROWID;
+
+-- `rexume config commands off` and `on`: no row, or `enabled` 1, records and types command
+-- lines; 0 records none and deletes those recorded.
+CREATE TABLE IF NOT EXISTS command_setting (
+  id      INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+) STRICT;
+
 -- Work an orchestrator's conversation handed to a worker pane: which conversation owns it, which
 -- pane does it, and what happens to the pane afterwards. Panes are named by lineage, not
 -- referenced: a task outlives its pane's row. A task with `result_file` is a non-interactive run
@@ -519,4 +583,4 @@ CREATE TABLE IF NOT EXISTS archive (
 
 -- 'rexu' in ASCII, which Store::open checks before it uses a database.
 PRAGMA application_id = 0x72657875;
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;

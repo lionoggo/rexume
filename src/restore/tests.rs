@@ -5,6 +5,7 @@ use super::*;
 use crate::task::tests::{PROMPT, task_world};
 use server::{MOVED_BACK, SHELL, STARTUP, Server, TYPED, connect};
 
+mod commands;
 mod server;
 
 fn restarted(dir: &Path, a: &str, b: &str) -> Result<(Store, Arc<Mutex<Server>>, Rex)> {

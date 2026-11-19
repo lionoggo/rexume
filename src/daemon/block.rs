@@ -39,7 +39,7 @@ pub(super) fn set_foreground(
     foreground: Option<&Value>,
     generation: Option<i64>,
     parent: Option<i64>,
-) -> Result<()> {
+) -> Result<bool> {
     if let Some(generation) = generation {
         let stored: Option<i64> = tx.query_row(
             "SELECT fg_generation FROM block WHERE lineage = ?1",
@@ -47,7 +47,7 @@ pub(super) fn set_foreground(
             |row| row.get(0),
         )?;
         if stored.is_some_and(|s| s >= generation) {
-            return Ok(());
+            return Ok(false);
         }
     }
     let pid = foreground_pid(foreground);
@@ -70,7 +70,7 @@ pub(super) fn set_foreground(
             params![pid, lineage, parent],
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn foreground_pid(foreground: Option<&Value>) -> Option<i64> {

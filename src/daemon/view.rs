@@ -6,6 +6,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::block::{foreground_pid, recorded, set_foreground, set_status, touch_block};
+use crate::commands::capture::{self, Capture};
 use crate::rex::{CallError, Rex, is_root, items, listed_blocks, root_status, str_at};
 use crate::store::{Store, ensure_lineage, lineage_of, now_ms};
 use crate::{proc, task};
@@ -89,10 +90,17 @@ impl View {
             .as_ref()
             .and_then(|p| foreground_pid(p.get("foreground")))
             .and_then(proc::parent);
+        let command = process
+            .as_ref()
+            .map(|p| capture::read(store.conn(), &self.instance, block, p.get("foreground")))
+            .transpose()?;
         let tx = store.write()?;
         let lineage = touch_block(&tx, &self.instance, block)?;
         if let Some(process) = process {
             set_foreground(&tx, &lineage, process.get("foreground"), None, parent)?;
+            if let Some(command) = &command {
+                capture::apply(&tx, &self.instance, &lineage, command)?;
+            }
             if let Some(code) = process
                 .pointer("/last_exit/exit_code")
                 .and_then(Value::as_i64)
@@ -193,11 +201,25 @@ impl View {
             Change::Foreground(foreground, _) => foreground_pid(foreground).and_then(proc::parent),
             _ => None,
         };
+        let command = match change {
+            Change::Foreground(foreground, _) => Some(capture::read(
+                store.conn(),
+                &self.instance,
+                block,
+                foreground,
+            )?),
+            _ => None,
+        };
         let tx = store.write()?;
         let lineage = touch_block(&tx, &self.instance, block)?;
         let moves_task = match change {
             Change::Foreground(foreground, generation) => {
-                set_foreground(&tx, &lineage, foreground, generation, parent)?;
+                // An event older than the one recorded changes nothing, the program included.
+                if set_foreground(&tx, &lineage, foreground, generation, parent)?
+                    && let Some(command) = &command
+                {
+                    capture::apply(&tx, &self.instance, &lineage, command)?;
+                }
                 true
             }
             Change::Status(record) => {
@@ -208,6 +230,7 @@ impl View {
             // just before it exited.
             Change::Exit(code) => {
                 set_foreground(&tx, &lineage, None, None, None)?;
+                capture::apply(&tx, &self.instance, &lineage, &Capture::Clear)?;
                 tx.execute(
                     "UPDATE block SET last_exit = ?1 WHERE lineage = ?2",
                     params![code, lineage],

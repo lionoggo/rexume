@@ -9,6 +9,8 @@ use crate::runtime::{self, Conversation, Runtime, Turn};
 use crate::{report, task};
 
 pub(super) struct Candidate {
+    /// The pane keeps its shell, and the program it ran, if any, may come back as a typed line.
+    pub command_restorable: bool,
     pub start: Start,
     pub conversation: Option<(Runtime, String)>,
     pub plan: Plan,
@@ -16,12 +18,21 @@ pub(super) struct Candidate {
 
 fn shell(reason: &str) -> Candidate {
     Candidate {
+        command_restorable: false,
         start: Start::Shell,
         conversation: None,
         plan: Plan {
             reason: reason.to_owned(),
             ..Plan::default()
         },
+    }
+}
+
+/// A pane no conversation is the foreground program of: what ran there instead may come back.
+fn open_shell(reason: &str) -> Candidate {
+    Candidate {
+        command_restorable: true,
+        ..shell(reason)
     }
 }
 
@@ -131,10 +142,10 @@ pub(super) fn candidate(
         };
     }
     let Some(mut occupant) = occupant else {
-        return Ok(shell("no conversation recorded"));
+        return Ok(open_shell("no conversation recorded"));
     };
     if seen.fg_pid != Some(occupant.pid) {
-        return Ok(shell("the conversation had already left the pane"));
+        return Ok(open_shell("the conversation had already left the pane"));
     }
     let ended: Option<String> = conn
         .query_row(
@@ -213,6 +224,7 @@ fn reopen(
         })
         .transpose()?;
     Ok(Candidate {
+        command_restorable: false,
         start,
         conversation: Some((occupant.runtime, occupant.conversation.native_id.clone())),
         plan: Plan {

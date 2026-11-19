@@ -26,6 +26,23 @@ pub fn run(state_dir: &Path, dirs: &install::Dirs) -> Result<Value> {
             }))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let command_restores: Vec<Value> = conn
+        .prepare(
+            "SELECT id, session_label, block_lineage, name, state, note, created_at FROM command_restore
+             WHERE state IN ('planned', 'skipped', 'failed') ORDER BY created_at",
+        )?
+        .query_map([], |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "session": row.get::<_, Option<String>>(1)?,
+                "pane": row.get::<_, String>(2)?,
+                "name": row.get::<_, String>(3)?,
+                "state": row.get::<_, String>(4)?,
+                "note": row.get::<_, Option<String>>(5)?,
+                "created_at": row.get::<_, i64>(6)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     let notices = task::undelivered(&conn, None)?;
     let epoch_error: Option<Value> = conn
         .query_row(
@@ -47,6 +64,7 @@ pub fn run(state_dir: &Path, dirs: &install::Dirs) -> Result<Value> {
     Ok(json!({
         "version": 2,
         "restores": restores,
+        "commands": command_restores,
         "undelivered_notices": notices,
         "epoch_error": epoch_error,
         "claude_hooks_missing": claude_hooks_missing,

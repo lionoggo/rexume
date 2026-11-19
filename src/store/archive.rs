@@ -130,6 +130,12 @@ pub fn sweep(store: &mut Store, instance: &str, now: i64) -> Result<()> {
                               AND t.worker_native_id = conversation.native_id)",
         params![cutoff],
     )?;
+    // A typed line is neither archived nor exported: it names a program and a directory, and what it
+    // records, that a line was typed, is in the log.
+    tx.execute(
+        "DELETE FROM command_restore WHERE created_at < ?1",
+        params![cutoff],
+    )?;
     tx.commit()?;
     Ok(())
 }

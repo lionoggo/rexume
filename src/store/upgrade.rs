@@ -7,6 +7,16 @@ pub(super) fn from(tx: &Transaction, version: i64) -> Result<()> {
     if !(1..SCHEMA_VERSION).contains(&version) {
         bail!("schema {version} has no upgrade");
     }
+    if version < 10 {
+        to_v10(tx, version)?;
+    }
+    // Version 11 adds tables and no column, so the schema's `IF NOT EXISTS` creates them and sets
+    // the version.
+    tx.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+fn to_v10(tx: &Transaction, version: i64) -> Result<()> {
     // Before version 10 a round recorded Rex's generation of its pane's reports, which also moves
     // on reports about the same process. A round whose pane's recorded generation has not moved
     // since saw no report, so it takes the count the upgraded pane starts at; any other can take

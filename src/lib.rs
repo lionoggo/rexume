@@ -1,4 +1,5 @@
 pub mod cli;
+mod commands;
 mod daemon;
 mod event;
 mod export;

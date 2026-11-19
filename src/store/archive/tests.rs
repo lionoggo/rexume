@@ -199,3 +199,22 @@ fn a_document_over_the_limit_stays_in_use() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn the_sweep_deletes_old_typed_lines_without_archiving_them() -> Result<()> {
+    let (_dir, mut store) = store();
+    store.conn().execute_batch(&format!(
+        "INSERT INTO command_restore (id, instance_id, block_lineage, name, argv, state, typed_at,
+           created_at) VALUES ('old', 'i1', 'a', 'nvim', '[]', 'typed', 1, {old}),
+           ('new', 'i1', 'b', 'nvim', '[]', 'typed', 1, {now});",
+        old = old(),
+        now = now_ms()
+    ))?;
+    sweep(&mut store, "i2", now_ms())?;
+    assert_eq!(strings(&store, "SELECT id FROM command_restore"), ["new"]);
+    assert_eq!(
+        strings(&store, "SELECT entity_id FROM archive"),
+        Vec::<String>::new()
+    );
+    Ok(())
+}

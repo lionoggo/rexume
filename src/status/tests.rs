@@ -49,3 +49,31 @@ fn status_lists_missing_claude_hooks_unless_the_settings_cannot_be_read() -> Res
     assert_eq!(status["restores"], json!([]));
     Ok(())
 }
+
+#[test]
+fn status_lists_the_lines_a_restore_did_not_type() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    store.conn().execute_batch(
+        "INSERT INTO command_restore (id, instance_id, block_lineage, session_label, name, argv, state, note,
+           typed_at, created_at) VALUES
+           ('p1', 'i', 'a', 'work', 'nvim', '[\"nvim\",\"SECRET\"]', 'planned', 'sleep runs in the pane', NULL, 1),
+           ('p2', 'i', 'b', NULL, 'ssh', '[]', 'skipped', 'the pane closed', NULL, 2),
+           ('p3', 'i', 'c', NULL, 'htop', '[]', 'failed', 'refused', NULL, 3),
+           ('p4', 'i', 'd', NULL, 'less', '[]', 'typed', NULL, 4, 4);",
+    )?;
+    let status = run(dir.path(), &crate::install::Dirs::new(dir.path()))?;
+    let command_restores = status["commands"].as_array().unwrap();
+    let listed: Vec<(&str, &str)> = command_restores
+        .iter()
+        .map(|p| (p["name"].as_str().unwrap(), p["state"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [("nvim", "planned"), ("ssh", "skipped"), ("htop", "failed")]
+    );
+    assert_eq!(command_restores[0]["session"], "work");
+    assert_eq!(command_restores[0]["note"], "sleep runs in the pane");
+    assert!(!status.to_string().contains("SECRET"));
+    Ok(())
+}

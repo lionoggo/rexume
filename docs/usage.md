@@ -10,7 +10,7 @@ An interrupted conversation continues once. Its last status must have been worki
 
 A conversation otherwise reopens without a new turn when it was still the pane's program. It also reopens when the pane was created to run it and it had exited. Finished, cancelled, or waiting conversations get no new turn. Panes you closed stay closed. The same conversation never reopens in two panes.
 
-The shell stays in every other pane. That includes a pane its conversation already left, or whose conversation another pane reopens. It includes a Claude Code, Codex, or omp conversation that had no session record yet. Runs with no record to reopen also leave the shell, such as an ephemeral `codex exec`, `pi -p`, or `omp -p`. Other programs are not restarted.
+The shell stays in every other pane. That includes a pane its conversation already left, or whose conversation another pane reopens. It includes a Claude Code, Codex, or omp conversation that had no session record yet. Runs with no record to reopen also leave the shell, such as an ephemeral `codex exec`, `pi -p`, or `omp -p`. Another program the pane ran [comes back as a typed line](#other-programs), not as a run.
 
 Rexume types a short `rexume gate` line into the shell to reopen a conversation. The command runs through your alias or shell function for the agent's command, as it would when you start it yourself. The line starts with a space. A shell history that ignores such lines keeps it out.
 
@@ -26,13 +26,28 @@ A Claude Code conversation reopens in the permission mode its record last shows,
 
 omp takes its approval mode from launch flags and settings rather than its session. A conversation started with `--approval-mode` or `--yolo` therefore reopens in the mode its settings give.
 
+## Other programs
+
+A pane whose program was neither a conversation Rexume reopens nor a shell can come back as a line. While the program runs in a pane's foreground, Rexume records its command line and the directory it runs in. After the server stops, Rexume types that line into the restored pane's shell, preceded by `cd DIR &&` when the shell starts elsewhere, and leaves it there without pressing Return. You press Return to run the program, or clear the line.
+
+The line comes back for the program that was in the foreground when the server stopped: a shell, a conversation, and a program that had exited leave the pane as it is. The restore waits for the same empty prompt a conversation's does, for up to 30 seconds. It types into zsh, bash, and fish, quoting each argument for the shell, and into no other shell. An agent's own program (`claude`, `codex`, `pi`, `omp`) never comes back as a line: its pane reopens the conversation or keeps the shell. A program that rewrites its process title, as `npm` does, is not recorded, since its arguments are gone. It types nothing when an argument holds a control character, such as a newline or tab, which the shell would take for a key, or when the command line is longer than 4096 bytes.
+
+The line is the program's own arguments, so an alias or function you ran, such as `ll`, comes back as what it started, `ls -l`. A command line can hold a secret, such as a token given as an argument. Rexume keeps it only in its state database, and prints it nowhere: not in its log, in `rexume status`, or in `rexume config show`. To keep a program's line from being recorded at all, ignore it by its file name:
+
+```sh
+rexume config commands ignore ssh
+rexume config show
+```
+
+`rexume config` in a terminal asks which of the recorded programs to ignore; [the subcommands](cli.md#config) do the same without asking, and `rexume config commands off` stops recording and forgets what was recorded.
+
 ## Check a restore
 
 ```sh
 rexume status
 ```
 
-This lists restored panes whose conversation Rexume tried to reopen but has not reopened. Successful restores appear in the [daemon's log](setup.md#check-the-installation).
+This lists restored panes whose conversation Rexume tried to reopen but has not reopened, and panes whose program's line it did not type. Successful restores appear in the [daemon's log](setup.md#check-the-installation).
 
 It also lists notices whose delivery is unconfirmed and whose round still needs them. These include notices sent or that failed to send. A finished round needs its notice until the orchestrator acknowledges it. A blocked episode needs its notice until the episode ends.
 
@@ -47,7 +62,7 @@ A pane's `note` says why it is in its state:
 | `skipped` | The pane closed, the conversation opened in another pane, or no empty prompt appeared within 30 seconds. Start the conversation yourself if you want it there. |
 | `failed` | The line could not be sent or the server refused it. |
 
-The daemon [records each restore step before its side effect](design.md#restore).
+A pane's `commands` entry has the states `planned` (waiting for the shell's empty prompt), `skipped` (the pane closed, its shell is not zsh, bash, or fish, or no empty prompt appeared within 30 seconds), and `failed` (the server refused the line); a line that was typed is not listed. The daemon [records each restore step before its side effect](design.md#restore).
 
 ## Hand work to a worker
 
@@ -107,6 +122,8 @@ In a vi keymap, Ctrl-U clears only what stands before the cursor. Text you typed
 At a prompt, Rexume reads what stands before the cursor and the rows below it. A prompt that does not end in a space keeps the pane waiting. Text after the cursor on its row is left to the line. The line clears it or, in a vi keymap, runs it as described above. In zsh, earlier lines of a command of several lines run with the line when the cursor is after a blank on a later one.
 
 While the shell reads its startup files, Rexume types the line at once. The terminal holds it for the shell's first prompt. A startup file that reads from the terminal, such as one that asks a question, takes the line instead. The conversation does not reopen.
+
+Before the line of an [other program](#other-programs), Rexume reads the same prompt and types the same Ctrl-E and Ctrl-U, so the same races and limits hold. The line has no leading space, so a history records it when you run it, and it has no Return. A write whose outcome is unknown is not repeated, so a line that did not reach the shell is not typed again.
 
 ### Panes and server state
 

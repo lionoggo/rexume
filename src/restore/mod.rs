@@ -1,3 +1,5 @@
+mod commands;
+pub(crate) mod elsewhere;
 mod pane;
 mod plan;
 mod retired;
@@ -6,12 +8,14 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
 use crate::rex::{CallError, Rex, items, listed_blocks, str_at};
 use crate::store::{Store, ensure_lineage, live_of, now_ms};
 use crate::task;
+pub use elsewhere::opened_elsewhere;
+use elsewhere::{OPENED_IN_ANOTHER_PANE, end_left};
 use pane::Pane;
 pub use plan::{Plan, Start, plan};
 
@@ -20,6 +24,9 @@ const CLAIM_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) const OPEN_RESTORES: &str = "SELECT id, block_lineage, typed_at, created_at FROM restore
   WHERE instance_id = ?1 AND state IN ('planned', 'typed') ORDER BY created_at";
+pub(crate) const OPEN_COMMANDS: &str =
+    "SELECT id, block_lineage, argv, cwd, created_at FROM command_restore
+  WHERE instance_id = ?1 AND state = 'planned' ORDER BY created_at";
 pub(crate) const FOREGROUND: &str = "SELECT fg_pid, fg_generation FROM block WHERE lineage = ?1";
 
 struct Open {
@@ -130,10 +137,13 @@ impl Restorer {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let command_restores = commands::open(store.conn(), instance)?;
         let mut due = self.close_retired(rex, store, instance);
-        self.open = !open.is_empty() || !self.retired.is_empty();
+        self.open = !open.is_empty() || !command_restores.is_empty() || !self.retired.is_empty();
         self.read.retain(|block, _| {
-            open.iter().any(|o| &o.block == block) || self.retired.iter().any(|r| &r.block == block)
+            open.iter().any(|o| &o.block == block)
+                || command_restores.iter().any(|p| &p.block == block)
+                || self.retired.iter().any(|r| &r.block == block)
         });
         for restore in open {
             let result = match restore.typed_at {
@@ -144,6 +154,13 @@ impl Restorer {
                 Ok(Some(at)) => due.push(at),
                 Ok(None) => {}
                 Err(e) => log::error!("restore {}: {e:#}", restore.id),
+            }
+        }
+        for line in command_restores {
+            match self.try_command(rex, store, instance, &line) {
+                Ok(Some(at)) => due.push(at),
+                Ok(None) => {}
+                Err(e) => log::error!("command {}: {e:#}", line.id),
             }
         }
         let now = now_ms();
@@ -281,20 +298,6 @@ fn claim_wait(store: &mut Store, restore: &Open, typed_at: i64) -> Result<Option
     Ok(None)
 }
 
-pub fn opened_elsewhere(conn: &Connection, id: &str) -> Result<bool> {
-    Ok(conn.query_row(OPENED_ELSEWHERE, params![id], |row| row.get(0))?)
-}
-
-/// `o.instance_id = r.instance_id` catches a conversation someone reopened on this instance
-/// before the plan. A report in the plan's millisecond counts as later: keeping the shell is the
-/// safe side.
-pub(crate) const OPENED_ELSEWHERE: &str = "SELECT EXISTS (SELECT 1 FROM restore r JOIN occupant o
-  ON o.runtime = r.runtime AND o.native_id = r.native_id
-  WHERE r.id = ?1 AND o.block_lineage != r.block_lineage
-    AND (o.reported_at >= r.created_at OR o.instance_id = r.instance_id))";
-
-const OPENED_IN_ANOTHER_PANE: &str = "the conversation was opened in another pane";
-
 fn skip(store: &mut Store, instance: &str, restore: &Open, note: &str) -> Result<Option<i64>> {
     let tx = store.write()?;
     tx.execute(
@@ -305,26 +308,6 @@ fn skip(store: &mut Store, instance: &str, restore: &Open, note: &str) -> Result
     tx.commit()?;
     log::info!("restore {}: skipped: {note}", restore.id);
     Ok(None)
-}
-
-/// Each other pane of an earlier instance that showed this conversation and has no restore here
-/// left its open rounds to this restore's record; with nothing started, they end too.
-fn end_left(tx: &Transaction, instance: &str, restore: &Open) -> Result<()> {
-    task::end_left_to_server(tx, instance, &restore.block)?;
-    let deferred: Vec<String> = tx
-        .prepare(
-            "SELECT o.block_lineage FROM restore r JOIN occupant o
-               ON o.runtime = r.runtime AND o.native_id = r.native_id
-             WHERE r.id = ?1 AND o.block_lineage != r.block_lineage AND o.instance_id IS NOT ?2
-               AND NOT EXISTS (SELECT 1 FROM restore p
-                               WHERE p.instance_id = ?2 AND p.block_lineage = o.block_lineage)",
-        )?
-        .query_map(params![restore.id, instance], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for block in deferred {
-        task::end_left_to_server(tx, instance, &block)?;
-    }
-    Ok(())
 }
 
 fn millis(duration: Duration) -> i64 {

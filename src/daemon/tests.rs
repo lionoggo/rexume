@@ -12,6 +12,7 @@ use crate::event::Queue;
 use crate::rex::Cli;
 use crate::store::Store;
 
+mod command;
 mod view;
 
 #[test]

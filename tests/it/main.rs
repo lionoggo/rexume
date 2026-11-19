@@ -7,6 +7,7 @@
 #[cfg(target_os = "macos")]
 mod bench;
 mod cli;
+mod commands;
 mod common;
 mod install;
 mod launch;

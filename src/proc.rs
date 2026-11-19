@@ -143,6 +143,11 @@ fn info(pid: u32) -> Option<(u32, String)> {
     Some((info.pbi_ppid, name.to_string_lossy().into_owned()))
 }
 
+/// Whether a process name is a shell or another program that only starts the user's program.
+pub fn is_wrapper(name: &str) -> bool {
+    WRAPPERS.contains(&name.trim_start_matches('-'))
+}
+
 pub fn parent(pid: i64) -> Option<i64> {
     info(u32::try_from(pid).ok()?).map(|(parent, _)| i64::from(parent))
 }
@@ -159,7 +164,7 @@ fn above(pid: u32, info: impl Fn(u32) -> Option<(u32, String)>) -> Option<u32> {
     let mut current = info(pid)?.0;
     for _ in 0..64 {
         let (parent, name) = info(current)?;
-        if !WRAPPERS.contains(&name.trim_start_matches('-')) {
+        if !is_wrapper(&name) {
             return Some(current);
         }
         current = parent;

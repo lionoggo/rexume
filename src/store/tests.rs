@@ -247,3 +247,28 @@ fn sweep_records_deletes_only_old_records_of_forgotten_conversations() -> Result
     assert_eq!(left(Runtime::Omp)?, ["recent.jsonl"]);
     Ok(())
 }
+
+#[test]
+fn a_forgotten_panes_recorded_program_goes_with_it() -> Result<()> {
+    let (_dir, mut store) = store();
+    let tx = store.write()?;
+    tx.execute_batch(
+        "INSERT INTO block (lineage, instance_id) VALUES ('closed', 'i1'), ('kept', 'i2'),
+           ('moved', 'i1');
+         INSERT INTO command (block_lineage, instance_id, pid, name, argv) VALUES
+           ('closed', 'i1', 1, 'nvim', '[]'), ('kept', 'i2', 2, 'nvim', '[]'),
+           ('moved', 'i1', 3, 'nvim', '[]'), ('unseen', 'i1', 4, 'nvim', '[]');",
+    )?;
+    forget_block(&tx, "closed")?;
+    sweep(&tx, "i2")?;
+    tx.commit()?;
+    let panes: Vec<String> = store
+        .conn()
+        .prepare("SELECT block_lineage FROM command ORDER BY block_lineage")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    // The sweep deletes the earlier instance's panes the baseline did not move, and with them a
+    // row of a pane that no longer has a `block` row; a pane that still has one keeps its row.
+    assert_eq!(panes, ["kept"]);
+    Ok(())
+}
