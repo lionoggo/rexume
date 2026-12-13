@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -13,11 +13,15 @@ use crate::rex::Rex;
 use crate::runtime::{Receipt, Runtime, Tracker};
 use crate::store::Store;
 
+/// How long a display or a launch's close left due waits before the daemon tries it again.
+const DISPLAY_RETRY: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 pub struct Follow {
     trackers: HashMap<(String, i64), Tracker>,
     receipts: HashMap<PathBuf, Receipt>,
     next_notice: Option<Instant>,
+    next_display: Option<Instant>,
     watch: Watch,
     tried: HashSet<String>,
 }
@@ -53,6 +57,7 @@ impl Follow {
     pub fn deadline(&self) -> Option<Instant> {
         self.next_notice
             .into_iter()
+            .chain(self.next_display)
             .chain(self.watch.deadline())
             .min()
     }
@@ -73,6 +78,9 @@ impl Follow {
         self.next_notice = notice::send_due(store, &mut interest)?;
         notice::receipt::settle(store, &mut self.receipts, &mut interest)?;
         if let Some((rex, instance)) = connected {
+            let display_due = super::display::show_due(rex, store, instance)?;
+            let launch_due = super::run::launch::settle(rex, store, instance, &mut interest)?;
+            self.next_display = (display_due || launch_due).then(|| Instant::now() + DISPLAY_RETRY);
             for id in cleanup::due(store.conn())? {
                 if self.tried.contains(&id) {
                     continue;
@@ -128,7 +136,12 @@ impl Follow {
                         instance: round.worker_instance.as_deref(),
                         pid: round.worker_pid,
                     };
-                    let file = pane.exited_zero(&run).then(|| evidence::read_result(file));
+                    let file = if pane.exited_zero(&run) {
+                        let captured = evidence::is_task_run(store.conn(), &round.task)?;
+                        Some(evidence::read_result(file, captured))
+                    } else {
+                        None
+                    };
                     Evidence::Run { pane, file }
                 }
                 None => {

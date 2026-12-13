@@ -13,12 +13,17 @@ use crate::task;
 const BLOCKED: u8 = 3;
 /// The status coreutils `timeout` exits with when its time runs out.
 const TIMED_OUT: u8 = 124;
+/// `task run`'s status for a command that finished without completing, apart from 1, which is
+/// Rexume's own failure with nothing on stdout.
+const NOT_COMPLETED: u8 = 4;
 const META_LIMIT: usize = 1024;
 
 pub(super) const EXAMPLES: &str = "\
 Examples:
   rexume task add --worker \"$WORKER_BLOCK\" --title 'review the parser'
   rexume task add --worker \"$WORKER_BLOCK\" --title 'run the suite' --result-file /tmp/suite.md
+  rexume task run --title 'run the suite' -- npm test
+  rexume task run --title 'watch the suite' --visible --window-label 'project checks' -- npm test
   rexume task wait ID --timeout 300
   rexume task show ID --round 2
   rexume task send ID --message-file /tmp/next-step.md
@@ -60,6 +65,47 @@ pub(super) enum Command {
         /// Keep the worker's pane after the task is released
         #[arg(long)]
         keep_pane: bool,
+    },
+    /// Run a command in a detached pane, wait for its result, and release it
+    ///
+    /// The command runs only after Rexume has registered its pane, so a fast command cannot exit
+    /// before it becomes a task. Its combined stdout and stderr are the result. A finished run is
+    /// released automatically. --visible shows it in a tab from the start; --keep-pane does so too
+    /// and leaves that pane open after release. --keep-on-failure shows only a failed run.
+    Run {
+        /// A short name for the task and its pane
+        #[arg(long, value_name = "TEXT")]
+        title: String,
+        /// The tab label when the pane is shown; defaults to the task title
+        #[arg(long, value_name = "TEXT")]
+        window_label: Option<String>,
+        /// Show the command in a tab while it runs
+        #[arg(long)]
+        visible: bool,
+        /// Run the command in this directory (an absolute path)
+        #[arg(long, value_name = "DIR", value_parser = absolute_path)]
+        cwd: Option<PathBuf>,
+        /// Write combined stdout and stderr here (an absolute path)
+        #[arg(long, value_name = "PATH", value_parser = absolute_path)]
+        result_file: Option<PathBuf>,
+        /// Keep the pane after releasing the task
+        #[arg(long)]
+        keep_pane: bool,
+        /// Do not release a task whose command failed, so its pane remains for inspection
+        #[arg(long)]
+        keep_on_failure: bool,
+        /// How long to wait for the command before returning
+        #[arg(long, value_name = "SECONDS", default_value_t = 600)]
+        timeout: u64,
+        /// The command and its arguments
+        #[arg(
+            value_name = "COMMAND",
+            required = true,
+            num_args = 1..,
+            trailing_var_arg = true,
+            allow_hyphen_values = true
+        )]
+        command: Vec<String>,
     },
     /// Start the next round with the earliest finished turn no round has taken
     ///
@@ -195,9 +241,50 @@ pub(super) fn run(command: Command, dir: &Path) -> Result<(Value, u8)> {
                 title: &title,
                 result_file: result_file.as_deref(),
                 keep_pane,
+                keep_on_failure: None,
+                run_placement: None,
+                window_label: None,
+                launch: None,
                 meta: &meta(std::env::var_os("REXUME_TASK_META"))?,
             },
         ),
+        Command::Run {
+            title,
+            window_label,
+            visible,
+            cwd,
+            result_file,
+            keep_pane,
+            keep_on_failure,
+            timeout,
+            command,
+        } => {
+            let label = window_label.unwrap_or_else(|| title.clone());
+            let cwd = cwd.map_or_else(std::env::current_dir, Ok)?;
+            let meta = meta(std::env::var_os("REXUME_TASK_META"))?;
+            let outcome = task::run::run_once(
+                dir,
+                task::run::RunOne {
+                    title: &title,
+                    window_label: &label,
+                    visible: visible || keep_pane,
+                    cwd: &cwd,
+                    result_file: result_file.as_deref(),
+                    keep_pane,
+                    keep_on_failure,
+                    timeout: Duration::from_secs(timeout),
+                    argv: &command,
+                    meta: &meta,
+                },
+            )?;
+            let status = match outcome.returned {
+                task::Returned::Finished if outcome.state == "completed" => 0,
+                task::Returned::Finished => NOT_COMPLETED,
+                task::Returned::Blocked => BLOCKED,
+                task::Returned::TimedOut => TIMED_OUT,
+            };
+            return Ok((outcome.value, status));
+        }
         Command::List => task::list(dir),
         Command::Show { task, round } => task::show(dir, &task.id, round.round),
         Command::Wait { task, timeout } => {

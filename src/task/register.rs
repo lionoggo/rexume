@@ -16,10 +16,23 @@ pub struct NewTask<'a> {
     pub title: &'a str,
     pub result_file: Option<&'a Path>,
     pub keep_pane: bool,
+    pub keep_on_failure: Option<bool>,
+    pub run_placement: Option<&'a str>,
+    pub window_label: Option<&'a str>,
+    /// The `task run` launch that created the worker's pane, which registering settles.
+    pub launch: Option<&'a str>,
     pub meta: &'a str,
 }
 
 pub fn add(state_dir: &Path, new: &NewTask) -> Result<Value> {
+    let (store, instance, id) = register(state_dir, new)?;
+    shown(store.conn(), store.dir(), &instance, &id, None)
+}
+
+/// Registers the worker and returns the store, the caller's server instance, and the task's ID
+/// once the task is committed. An error means no task exists, so `task run` may close the pane it
+/// created; reading the task back is left to the caller, whose failure must not be taken for that.
+pub(super) fn register(state_dir: &Path, new: &NewTask) -> Result<(Store, String, String)> {
     let mut store = Store::open(state_dir)?;
     let asked_at = now_ms();
     let mut caller = caller(&store)?;
@@ -86,6 +99,10 @@ pub fn add(state_dir: &Path, new: &NewTask) -> Result<Value> {
                 worktree_note,
             ],
         )?;
+        new.insert_run(&tx, &id)?;
+        if let Some(launch) = new.launch {
+            super::run::launch::forget(&tx, launch)?;
+        }
         insert_round(&tx, &id, 1, now)?;
         if let Some(before) = &before {
             snapshot::record_before(&tx, &id, 1, before)?;
@@ -102,7 +119,7 @@ pub fn add(state_dir: &Path, new: &NewTask) -> Result<Value> {
         }
         return Err(e);
     }
-    shown(store.conn(), store.dir(), &caller.instance, &id, None)
+    Ok((store, caller.instance, id))
 }
 
 fn occupant_of(

@@ -69,13 +69,25 @@ pub fn release(state_dir: &Path, id: &str) -> Result<Value> {
 }
 
 pub(super) fn release_task(tx: &Transaction, id: &str) -> Result<()> {
+    acknowledge_all(tx, id, "taken by task release")?;
+    // A failed run released before its pane was shown would only be shown to be closed.
+    tx.execute(
+        "UPDATE task_run SET display_state = 'hidden', display_note = 'released before shown'
+         WHERE task_id = ?1 AND display_state = 'needed'",
+        params![id],
+    )?;
+    release_unacknowledged(tx, id)
+}
+
+/// Releases a finished `task run` for the daemon without acknowledging its rounds, so that their
+/// finished notices still reach the owner.
+pub(super) fn release_unacknowledged(tx: &Transaction, id: &str) -> Result<()> {
     let now = now_ms();
     tx.execute(
         "UPDATE task SET released_at = COALESCE(released_at, ?1) WHERE id = ?2",
         params![now, id],
     )?;
     let by = "taken by task release";
-    acknowledge_all(tx, id, by)?;
     blocked::end(tx, id, now, EndReason::TaskReleased)?;
     notice::supersede_unread(tx, id, by, now)
 }

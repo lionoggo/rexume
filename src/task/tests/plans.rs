@@ -5,21 +5,22 @@ use crate::store::Store;
 use crate::task::evidence::TAKEN;
 use crate::task::follow::OPEN_ROUNDS;
 use crate::task::gone::WORKER_ROUNDS;
-use crate::task::{blocked, cleanup, evidence, notice, outcome, queue, request, watch};
+use crate::task::{blocked, cleanup, display, evidence, notice, outcome, queue, request, watch};
 
 /// Release, a closed pane, and retention bound `task` and `notice`, so their scans are allowed.
 #[test]
 fn every_pass_statement_uses_an_index() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = Store::open(dir.path())?;
-    let (open, finished, blocked, unread, episode) = (
+    let (open, finished, blocked, unread, episode, showing) = (
         "task_round_open",
         "notice_finished",
         "notice_blocked_unsent",
         "notice_unread_pending",
         "blocked_episode_open",
+        "task_run_display",
     );
-    let statements: [(&str, &str, &[&str]); 34] = [
+    let statements: [(&str, &str, &[&str]); 35] = [
         ("OPEN_ROUNDS", &OPEN_ROUNDS, &[open]),
         ("outcome::ROUND", &outcome::ROUND, &[]),
         ("evidence::PANE", &evidence::PANE, &[]),
@@ -31,6 +32,7 @@ fn every_pass_statement_uses_an_index() -> Result<()> {
         ("blocked::ON_PANE", &blocked::ON_PANE, &[episode]),
         ("cleanup::CLAIM", &cleanup::CLAIM, &[open]),
         ("cleanup::DUE", &cleanup::DUE, &[open]),
+        ("display::DUE", &display::DUE, &[showing]),
         ("notice::send::PENDING", &notice::send::PENDING, &[open]),
         ("notice::receipt::SENT", notice::receipt::SENT, &[]),
         ("notice::send::READY_OWNER", notice::send::READY_OWNER, &[]),
@@ -91,11 +93,12 @@ fn every_pass_statement_uses_an_index() -> Result<()> {
             };
             let table = scanned.split(' ').next().unwrap_or_default();
             assert!(
-                detail.contains("task_round_open") || ["t", "task", "n", "notice"].contains(&table),
+                [open, showing].iter().any(|index| detail.contains(index))
+                    || ["t", "task", "n", "notice"].contains(&table),
                 "{name}: {detail}"
             );
         }
-        for index in [open, finished, blocked, unread, episode] {
+        for index in [open, finished, blocked, unread, episode, showing] {
             assert_eq!(
                 details.iter().any(|d| d.contains(index)),
                 partial.contains(&index),
