@@ -59,7 +59,8 @@ pub(super) fn evaluate(tx: &Transaction, id: &str, round: i64, evidence: Evidenc
             };
             match ended {
                 Some((state, done, note)) => {
-                    finish(tx, id, round, state, done, note.as_deref(), Queued::End)
+                    finish(tx, id, round, state, done, note.as_deref(), Queued::End)?;
+                    settle_run(tx, id, state)
                 }
                 None => Ok(()),
             }
@@ -190,6 +191,34 @@ pub(super) fn end(
          WHERE task_id = ?1 AND round = ?2 AND state = 'pending'",
         params![id, round, request::ENDED],
     )?;
+    Ok(())
+}
+
+/// Applies a `task run`'s policy once its command exited: the daemon releases the task so that its
+/// pane closes even if `task run` is gone, or, with `--keep-on-failure`, shows a detached pane that
+/// failed. The round stays unacknowledged, so its finished notice still reaches the owner unless
+/// `task wait` or `task run` takes it first. Rounds that ended without the command's exit, such as
+/// an abandoned one, leave the task as it is.
+fn settle_run(tx: &Transaction, id: &str, state: &str) -> Result<()> {
+    let keep_on_failure: Option<i64> = tx
+        .query_row(
+            "SELECT keep_on_failure FROM task_run WHERE task_id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(keep_on_failure) = keep_on_failure else {
+        return Ok(());
+    };
+    if state == "completed" || keep_on_failure == 0 {
+        super::acknowledge::release_unacknowledged(tx, id)?;
+    } else {
+        tx.execute(
+            "UPDATE task_run SET display_state = 'needed', display_note = NULL
+             WHERE task_id = ?1 AND initial_placement = 'detached' AND display_state = 'hidden'",
+            params![id],
+        )?;
+    }
     Ok(())
 }
 

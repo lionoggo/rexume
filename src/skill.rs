@@ -50,7 +50,7 @@ mod tests {
         let sections: Vec<&str> = task.lines().filter(|l| l.starts_with("## ")).collect();
         assert_eq!(sections, ["## task"], "only the task section follows");
         assert!(
-            task.contains("`task wait` exits 3"),
+            task.contains("`task wait` and `task run` exit 3"),
             "the exit codes are kept"
         );
         assert!(task.contains("`TASK` has `id`"), "the section is whole");

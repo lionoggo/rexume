@@ -25,7 +25,7 @@ pub(super) fn continuation(
     if occupant.runtime.resumes_turns() {
         return agent("the runtime goes on with a cut-off turn itself");
     }
-    if task::is_run(conn, block, &seen.instance_id, occupant.pid)? {
+    if task::evidence::is_run(conn, block, &seen.instance_id, occupant.pid)? {
         return agent("the conversation was a non-interactive run");
     }
     let same_process = seen.status_pid == Some(occupant.pid)
@@ -63,7 +63,7 @@ pub(super) fn continuation(
         // task takes its worker's cancelled turn as it is, so the task's owner decides what follows.
         Ok(Some(Turn::Cancelled)) if cut_by_signal()? => {
             let c = &occupant.conversation;
-            if task::is_worker(conn, block, occupant.runtime, &c.native_id)? {
+            if task::evidence::is_worker(conn, block, occupant.runtime, &c.native_id)? {
                 return agent(
                     "the signal that ended the turn cancelled it, and its task's owner decides \
                      what follows",
