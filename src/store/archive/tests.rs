@@ -60,7 +60,10 @@ fn tasks(store: &Store) -> Result<()> {
              ('nb', 'old', 1, 'blocked', 'e1', 'sent', 0, 0),
              ('nu', 'old', NULL, 'unread', NULL, 'superseded', {old}, NULL);
          INSERT INTO snapshot (task_id, round, side, tree, note, created_at)
-           VALUES ('old', 1, 'before', 'b0', NULL, 0), ('old', 1, 'after', NULL, 'failed', 1);",
+           VALUES ('old', 1, 'before', 'b0', NULL, 0), ('old', 1, 'after', NULL, 'failed', 1);
+         INSERT INTO task_run (task_id, keep_on_failure, initial_placement, window_label,
+           display_state)
+           VALUES ('old', 1, 'detached', 'checks', 'shown');",
         old = old(),
         now = now_ms()
     ))?;
@@ -85,6 +88,7 @@ fn sweep_archives_a_task_once_all_its_rounds_are_old() -> Result<()> {
     assert_eq!(data["blocked_episode"][1]["id"], "e2");
     assert_eq!(data["snapshot"][0]["note"], "failed");
     assert_eq!(data["snapshot"][1]["tree"], "b0");
+    assert_eq!(data["task_run"][0]["initial_placement"], "detached");
     assert_eq!(
         strings(&store, "SELECT id FROM task ORDER BY id"),
         ["open", "recent", "watched"]

@@ -112,6 +112,18 @@ When the orchestrator no longer waits for a round, run `rexume task abandon ID`.
 
 Register a non-interactive run that writes its result to a file with `--result-file PATH` instead. The file becomes its result once the run exits 0. It [must hold nonempty UTF-8 text of at most 1 MiB](cli.md#task).
 
+### One-shot commands
+
+Use `rexume task run` for a build, test, or diagnostic that should leave one result and no reusable worker:
+
+```sh
+rexume task run --title 'run the suite' --window-label 'project checks' -- npm test
+```
+
+It creates a detached pane, registers it before starting the command, captures combined stdout and stderr, waits for the result, and releases the task. `--window-label` records the label to use if the pane is shown; it does not add a tab. The daemon completes the release itself if the short-lived `task run` process is backgrounded or exits early, then closes the disposable pane. Output is also printed in the command's JSON, so an agent does not need to keep the terminal open to read it.
+
+Add `--visible` when the user should see that the terminal exists from the start. Use `--keep-pane` when the terminal itself remains useful after the command; it implies `--visible`. Use `--keep-on-failure` when only a failed task should be moved into a visible tab and stay open so the user can locate and manage it. The command's combined output is captured rather than rendered in that terminal: read `output` in the returned JSON or the file at `result_file`. A timeout or blocked command remains a task rather than being mistaken for a finished result.
+
 ### Past tasks
 
 `rexume export` prints every task and restore Rexume has recorded as [JSON Lines](cli.md#export). That includes the tasks the daemon has [archived](cli.md#task), which the task commands no longer find.

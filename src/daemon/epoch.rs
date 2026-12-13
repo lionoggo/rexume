@@ -107,7 +107,7 @@ impl Daemon<'_> {
         if let Err(e) = store::sweep_records(&self.store, Runtime::record_dirs(self.store.dir())) {
             log::warn!("failed to sweep the runtimes' records: {e:#}");
         }
-        if let Err(e) = task::sweep_snapshots(&mut self.store) {
+        if let Err(e) = task::snapshot::sweep(&mut self.store) {
             log::warn!("failed to sweep the snapshots: {e:#}");
         }
         let mut follow_due = true;

@@ -45,6 +45,11 @@ pub(super) fn from(tx: &Transaction, version: i64) -> Result<()> {
             "occupant",
         ],
         10 | 11 => &["restore", "notice", "blocked_episode", "occupant"],
+        // Version 16 makes one-shot commands detached by default and records the state of showing
+        // a failed detached run. Version 15 created every run in a visible window, so its rows take
+        // the new visible/shown defaults when copied. The rebuild runs the current schema, whose
+        // index on the new `display_state` needs the new table first.
+        15 => &["restore", "occupant", "task_run"],
         _ => &["restore", "occupant"],
     };
     rebuild(tx, changed)?;
@@ -62,6 +67,8 @@ pub(super) fn from(tx: &Transaction, version: i64) -> Result<()> {
              UPDATE occupant SET start_position = 0 WHERE runtime = 'claude';",
         )?;
     }
+    // `task_run` is new in version 15: `rebuild` runs the current schema, which creates it, and a
+    // task from an earlier version keeps the explicit-release lifecycle because it has no row there.
     Ok(())
 }
 

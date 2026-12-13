@@ -3,7 +3,9 @@ mod tests;
 
 use anyhow::{Context, Result, bail};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, Transaction, params};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Map, Value};
 
 use super::{RETENTION, SCHEMA_VERSION, Store};
@@ -57,6 +59,7 @@ pub fn document(conn: &Connection, entity_type: EntityType, id: &str) -> Result<
             ("request", "id"),
             ("notice", "id"),
             ("snapshot", "round, side"),
+            ("task_run", "task_id"),
         ] {
             let sql = format!("SELECT * FROM {child} WHERE task_id = ?1 ORDER BY {key}");
             document.insert(child.to_owned(), Value::Array(rows(conn, &sql, id)?));
@@ -90,6 +93,7 @@ fn rows(conn: &Connection, sql: &str, id: &str) -> Result<Vec<Value>> {
 
 pub fn sweep(store: &mut Store, instance: &str, now: i64) -> Result<()> {
     let cutoff = now - i64::try_from(RETENTION.as_millis())?;
+    let runs = store.dir().join("runs");
     for entity_type in EntityType::ALL {
         let ids: Vec<String> = store
             .conn()
@@ -104,8 +108,16 @@ pub fn sweep(store: &mut Store, instance: &str, now: i64) -> Result<()> {
         // grow the write-ahead log, through every other's.
         for id in ids {
             let tx = store.write()?;
+            let run_output = run_output(&tx, entity_type, &id, &runs)?;
             let too_large = archive(&tx, entity_type, &id, instance, cutoff, now)?;
+            let archived = too_large.is_none() && run_output.is_some() && gone(&tx, &id)?;
             tx.commit()?;
+            if let Some(path) = run_output.filter(|_| archived)
+                && let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("failed to remove {}: {e}", path.display());
+            }
             if let Some(size) = too_large {
                 log::warn!(
                     "{} {id} stays in use: its document is {size} bytes, over the \
@@ -116,6 +128,10 @@ pub fn sweep(store: &mut Store, instance: &str, now: i64) -> Result<()> {
         }
     }
     let tx = store.write()?;
+    tx.execute(
+        "DELETE FROM run_launch WHERE state = 'unknown' AND created_at < ?1",
+        params![cutoff],
+    )?;
     tx.execute(
         "DELETE FROM conversation
           WHERE reported_at < ?1
@@ -135,6 +151,36 @@ pub fn sweep(store: &mut Store, instance: &str, now: i64) -> Result<()> {
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// The output file `task run` wrote for task `id` in the state directory's `runs`, which nothing but
+/// the task reads; a `--result-file` the caller named is the caller's.
+fn run_output(
+    tx: &Transaction,
+    entity_type: EntityType,
+    id: &str,
+    runs: &Path,
+) -> Result<Option<PathBuf>> {
+    if entity_type.table() != "task" {
+        return Ok(None);
+    }
+    let file: Option<String> = tx
+        .query_row(
+            "SELECT t.result_file FROM task t JOIN task_run r ON r.task_id = t.id WHERE t.id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(file
+        .map(PathBuf::from)
+        .filter(|path| path.parent() == Some(runs)))
+}
+
+fn gone(tx: &Transaction, id: &str) -> Result<bool> {
+    Ok(!tx
+        .prepare("SELECT 1 FROM task WHERE id = ?1")?
+        .exists(params![id])?)
 }
 
 /// The sweep lists entities before this transaction, and a task may have taken a new round since.

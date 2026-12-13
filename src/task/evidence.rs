@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::runtime::{Runtime, Taken, Tracker, Turn};
 
-const RESULT_LIMIT: u64 = 1 << 20;
+pub(super) const RESULT_LIMIT: u64 = 1 << 20;
 
 pub(super) enum Evidence {
     Turn(Result<Reading, String>),
@@ -45,7 +45,10 @@ impl Reading {
     }
 }
 
-pub(super) fn read_result(path: &str) -> Result<String, String> {
+/// Reads the result of a run that exited 0. A `task run` captures its command's whole output as
+/// the file, which only says how the command went, so `captured` turns output that is too large or
+/// not UTF-8 into a short result instead of failing a command that succeeded.
+pub(super) fn read_result(path: &str, captured: bool) -> Result<String, String> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -53,16 +56,22 @@ pub(super) fn read_result(path: &str) -> Result<String, String> {
         }
         Err(e) => return Err(format!("exited 0 but `{path}` could not be read: {e}")),
     };
-    let mut text = String::new();
-    if let Err(e) = file.take(RESULT_LIMIT + 1).read_to_string(&mut text) {
+    let mut bytes = Vec::new();
+    if let Err(e) = file.take(RESULT_LIMIT + 1).read_to_end(&mut bytes) {
         return Err(format!("exited 0 but `{path}` could not be read: {e}"));
     }
-    match u64::try_from(text.len()) {
-        Ok(0) => Err(format!("exited 0 but `{path}` is empty")),
-        Ok(len) if len <= RESULT_LIMIT => Ok(text),
-        _ => Err(format!(
-            "exited 0 but `{path}` is larger than {RESULT_LIMIT} bytes"
-        )),
+    let problem = match u64::try_from(bytes.len()) {
+        Ok(0) => return Err(format!("exited 0 but `{path}` is empty")),
+        Ok(len) if len <= RESULT_LIMIT => match String::from_utf8(bytes) {
+            Ok(text) => return Ok(text),
+            Err(_) => "is not UTF-8".to_owned(),
+        },
+        _ => format!("is larger than {RESULT_LIMIT} bytes"),
+    };
+    if captured {
+        Ok(format!("exited 0; its output in `{path}` {problem}"))
+    } else {
+        Err(format!("exited 0 but `{path}` {problem}"))
     }
 }
 
@@ -82,6 +91,12 @@ pub(super) struct Pane {
 pub(super) struct RunProcess<'a> {
     pub instance: Option<&'a str>,
     pub pid: Option<i64>,
+}
+
+pub(super) fn is_task_run(conn: &Connection, task: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM task_run WHERE task_id = ?1")?
+        .exists(params![task])?)
 }
 
 pub fn is_run(conn: &Connection, lineage: &str, instance: &str, pid: i64) -> Result<bool> {

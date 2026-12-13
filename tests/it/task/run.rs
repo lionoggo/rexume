@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use super::{WAIT, run_task, task, task_command};
 use crate::common::{Daemon, REXUME, Server, db, poll, query, shell_block, shell_pids, wait_until};
 
+mod oneshot;
+
 #[test]
 #[ignore = "needs a Rex server"]
 fn a_run_reaches_its_owner_and_its_pane_closes_after_release() {

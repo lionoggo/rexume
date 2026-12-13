@@ -307,6 +307,74 @@ CREATE INDEX IF NOT EXISTS task_owner ON task (owner_runtime, owner_native_id);
 CREATE INDEX IF NOT EXISTS task_worker ON task (worker_lineage);
 CREATE INDEX IF NOT EXISTS task_worker_conversation ON task (worker_runtime, worker_native_id);
 
+-- A one-shot command registered by `task run`. `keep_on_failure` says whether the daemon leaves a
+-- failed task unreleased for inspection; a successful run is always released by the daemon once its
+-- command exits, even when the short-lived client that started it was backgrounded or exited early,
+-- without acknowledging the round, so that its finished notice still reaches the owner. A round
+-- that ended without the command's exit, such as an abandoned one, leaves the task as it is.
+-- `initial_placement` is where the command started: normally `detached`, or `visible` when asked.
+-- `window_label` is the label of its visible window, from the start or if a failed detached run is
+-- shown. `display_state` follows that later display: `hidden`, before a detached run fails or when
+-- its task was released before it was shown;
+-- `needed`, once it must be shown; `creating`, after the daemon committed its claim and before the
+-- placeholder window's reply; `placing`, once that window is known and until the worker is in it;
+-- `shown`, once the worker is placed (also every initially visible run); or `failed`, when Rex
+-- rejected the display.
+-- `display_session` is the session the placeholder window is created in, recorded with `creating`,
+-- so that a placeholder whose creation reply was lost can be found by its label and closed even
+-- after the worker is gone. `display_window_id` and `display_placeholder` name the temporary window
+-- and pane used to place a detached worker; they remain until the placeholder is confirmed closed. `display_note` records
+-- the latest display problem. A task without a row here was registered by `task add` and keeps
+-- that command's explicit release lifecycle.
+CREATE TABLE IF NOT EXISTS task_run (
+  task_id             TEXT    PRIMARY KEY REFERENCES task (id) ON DELETE CASCADE,
+  keep_on_failure     INTEGER NOT NULL CHECK (keep_on_failure IN (0, 1)),
+  initial_placement   TEXT    NOT NULL DEFAULT 'visible'
+    CHECK (initial_placement IN ('detached', 'visible')),
+  window_label        TEXT    NOT NULL DEFAULT '',
+  display_state       TEXT    NOT NULL DEFAULT 'shown'
+    CHECK (display_state IN
+      ('hidden', 'needed', 'creating', 'placing', 'shown', 'failed')),
+  display_session     TEXT,
+  display_window_id   TEXT,
+  display_placeholder TEXT,
+  display_note        TEXT,
+  CHECK ((display_window_id IS NULL) = (display_placeholder IS NULL)),
+  CHECK (display_state NOT IN ('placing') OR display_window_id IS NOT NULL),
+  CHECK (display_state != 'creating' OR display_session IS NOT NULL),
+  CHECK (initial_placement != 'visible' OR display_state = 'shown')
+) STRICT, WITHOUT ROWID;
+-- The runs the daemon is still showing, which every task pass reads.
+CREATE INDEX IF NOT EXISTS task_run_display ON task_run (task_id)
+  WHERE display_state IN ('needed', 'creating', 'placing');
+
+-- A pane `task run` creates before its task exists, committed before the creation call so that a
+-- client that dies between creating the pane and registering it leaves a record of it. `id` makes
+-- the call's idempotency key. `client_pid` is the `task run` process; while it runs the row is its
+-- own, and once it has exited the daemon closes the pane. `instance_id` and `session_id` are where
+-- it was created, and `method` and `params` the exact creation call, which the daemon makes again
+-- with the same key to learn the pane a lost reply named, only on that server instance. `state` is
+-- `creating` until the reply names the pane, `created` once `block_id`, and for a window
+-- `window_id`, are known, or `unknown` when whether a pane exists can no longer be learned or a
+-- close failed; `note` says why. Registering the task deletes the row in the same transaction, and
+-- so does a confirmed close; an `unknown` row stays for 30 days.
+CREATE TABLE IF NOT EXISTS run_launch (
+  id          TEXT    PRIMARY KEY,
+  client_pid  INTEGER NOT NULL,
+  instance_id TEXT    NOT NULL,
+  session_id  TEXT    NOT NULL,
+  method      TEXT    NOT NULL CHECK (method IN ('session.new_block', 'session.new_window')),
+  params      TEXT    NOT NULL CHECK (json_type(params) = 'object'),
+  state       TEXT    NOT NULL DEFAULT 'creating'
+    CHECK (state IN ('creating', 'created', 'unknown')),
+  block_id    TEXT,
+  window_id   TEXT,
+  note        TEXT,
+  created_at  INTEGER NOT NULL,
+  CHECK (state != 'created' OR block_id IS NOT NULL),
+  CHECK (window_id IS NULL OR block_id IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+
 -- One round of a task: one result the orchestrator collects. A new round is a new row and an
 -- earlier round keeps its result, so the rounds are the task's history. An interactive round takes
 -- at most one turn from the task's worker record: `turn_start` is the byte offset where that turn
@@ -578,4 +646,4 @@ CREATE TABLE IF NOT EXISTS archive (
 
 -- 'rexu' in ASCII, which Store::open checks before it uses a database.
 PRAGMA application_id = 0x72657875;
-PRAGMA user_version = 14;
+PRAGMA user_version = 16;
